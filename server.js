@@ -1,14 +1,21 @@
 import express from 'express';
 import { MongoClient } from 'mongodb';
+import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ENV_FILE = path.join(__dirname, '.env');
 if (existsSync(ENV_FILE)) process.loadEnvFile(ENV_FILE);
 const app = express();
 const PORT = Number(process.env.PORT || 4000);
+const PASSWORD_MIN_LENGTH = 12;
+const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_COOKIE = 'relieflink_session';
+const ROLES = ['Administrator', 'NGO partner', 'Shelter manager', 'Donor', 'Volunteer', 'Person in need'];
+const scryptAsync = promisify(scrypt);
 const EMPTY = { incidents: [], needs: [], offers: [], pledges: [], beneficiaryRequests: [], ngoProfiles: [], userProfiles: [], updatedAt: null };
 const COLLECTIONS = ['incidents', 'needs', 'offers', 'pledges', 'beneficiaryRequests', 'ngoProfiles', 'userProfiles'];
 const OFFICIAL_SOURCES = [
@@ -147,17 +154,202 @@ async function synchronizeWorkspaceChanges(changes) {
 
 await initializeMongoStorage();
 
+const accounts = mongoDb.collection('accounts');
+const sessions = mongoDb.collection('account_sessions');
+await accounts.createIndex({ email: 1 }, { unique: true });
+await sessions.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+
+function publicAccount(account) {
+  return {
+    name: account.name,
+    email: account.email,
+    role: account.role,
+    verificationId: account.verificationId
+  };
+}
+
+function sessionCookie(value, maxAgeSeconds) {
+  const secure = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+  return `${SESSION_COOKIE}=${value}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSeconds}${secure}`;
+}
+
+function readSessionToken(req) {
+  const cookieHeader = req.headers.cookie || '';
+  const cookie = cookieHeader.split(';').map(part => part.trim()).find(part => part.startsWith(`${SESSION_COOKIE}=`));
+  return cookie ? cookie.slice(SESSION_COOKIE.length + 1) : '';
+}
+
+async function createSession(res, account) {
+  const token = randomBytes(32).toString('base64url');
+  const expiresAt = new Date(Date.now() + SESSION_MAX_AGE_MS);
+  await sessions.insertOne({
+    tokenHash: createHash('sha256').update(token).digest('hex'),
+    userId: account._id,
+    expiresAt
+  });
+  res.setHeader('Set-Cookie', sessionCookie(token, Math.floor(SESSION_MAX_AGE_MS / 1000)));
+}
+
+async function findSessionAccount(req) {
+  const token = readSessionToken(req);
+  if (!token) return null;
+  const session = await sessions.findOne({
+    tokenHash: createHash('sha256').update(token).digest('hex'),
+    expiresAt: { $gt: new Date() }
+  });
+  if (!session) return null;
+  return accounts.findOne({ _id: session.userId });
+}
+
+async function requireAuth(req, res, next) {
+  try {
+    req.account = await findSessionAccount(req);
+    if (!req.account) return res.status(401).json({ error: 'Sign in to access the workspace.' });
+    next();
+  } catch (error) {
+    console.error('Could not validate account session:', error);
+    res.status(500).json({ error: 'Could not validate your sign-in session.' });
+  }
+}
+
+async function hashPassword(password, salt = randomBytes(16).toString('hex')) {
+  const hash = await scryptAsync(password, salt, 64);
+  return { salt, passwordHash: hash.toString('hex') };
+}
+
+async function verifyPassword(password, account) {
+  const hash = await scryptAsync(password, account.passwordSalt, 64);
+  const storedHash = Buffer.from(account.passwordHash, 'hex');
+  return storedHash.length === hash.length && timingSafeEqual(storedHash, hash);
+}
+
+async function saveAccountProfile(account) {
+  const profileId = `${account.role.toLowerCase()}:${account.email}`;
+  const existing = (await getWorkspaceState()).userProfiles.find(profile => profile.id === profileId) || {};
+  const profile = {
+    ...existing,
+    id: profileId,
+    email: account.email,
+    name: account.name,
+    role: account.role,
+    verificationId: account.verificationId,
+    ngoProofId: ['NGO partner', 'Shelter manager'].includes(account.role) ? account.verificationId : '',
+    updatedAt: new Date().toISOString()
+  };
+  const changes = { userProfiles: { upsert: [profile], delete: [], order: [] } };
+  if (['NGO partner', 'Shelter manager'].includes(account.role)) {
+    const currentState = await getWorkspaceState();
+    const ngoProfile = currentState.ngoProfiles.find(item => item.email === account.email);
+    changes.ngoProfiles = {
+      upsert: [{
+        ...ngoProfile,
+        id: account.email,
+        email: account.email,
+        name: account.name,
+        ngoProofId: account.verificationId,
+        role: account.role,
+        updatedAt: profile.updatedAt
+      }],
+      delete: currentState.ngoProfiles.filter(item => item.email === account.email && item.id !== account.email).map(item => String(item.id)),
+      order: []
+    };
+  }
+  await synchronizeWorkspaceChanges(changes);
+}
+
+app.post('/api/auth/register', async (req, res) => {
+  const { name, email, role, verificationId, password, adminSignupCode } = req.body || {};
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 80
+    || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)
+    || typeof verificationId !== 'string' || !verificationId.trim() || verificationId.trim().length > 120
+    || typeof password !== 'string' || password.length < PASSWORD_MIN_LENGTH || password.length > 128
+    || !ROLES.includes(role)) {
+    return res.status(400).json({ error: 'Enter a valid name, email, role, verification ID, and password of at least 12 characters.' });
+  }
+  if (role === 'Administrator' && (!process.env.ADMIN_SIGNUP_CODE || adminSignupCode !== process.env.ADMIN_SIGNUP_CODE)) {
+    return res.status(403).json({ error: 'Administrator registration requires a valid invitation code from the system owner.' });
+  }
+
+  try {
+    const { salt, passwordHash } = await hashPassword(password);
+    const account = {
+      _id: normalizedEmail,
+      name: name.trim(),
+      email: normalizedEmail,
+      role,
+      verificationId: verificationId.trim(),
+      passwordSalt: salt,
+      passwordHash,
+      createdAt: new Date()
+    };
+    await accounts.insertOne(account);
+    try {
+      await saveAccountProfile(account);
+      await createSession(res, account);
+    } catch (error) {
+      await accounts.deleteOne({ _id: account._id });
+      throw error;
+    }
+    res.status(201).json({ user: publicAccount(account) });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ error: 'An account with this email already exists. Please sign in.' });
+    console.error('Could not create account:', error);
+    res.status(500).json({ error: 'Could not create your account. Please try again.' });
+  }
+});
+
+app.post('/api/auth/login', async (req, res) => {
+  const { email, password } = req.body || {};
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!normalizedEmail || typeof password !== 'string' || !password) {
+    return res.status(400).json({ error: 'Enter your email address and password.' });
+  }
+  try {
+    const account = await accounts.findOne({ email: normalizedEmail });
+    if (!account || !await verifyPassword(password, account)) {
+      return res.status(401).json({ error: 'Email or password is incorrect.' });
+    }
+    await createSession(res, account);
+    res.json({ user: publicAccount(account) });
+  } catch (error) {
+    console.error('Could not sign in:', error);
+    res.status(500).json({ error: 'Could not sign in. Please try again.' });
+  }
+});
+
+app.get('/api/auth/session', async (req, res) => {
+  try {
+    const account = await findSessionAccount(req);
+    res.json({ user: account ? publicAccount(account) : null });
+  } catch (error) {
+    console.error('Could not restore account session:', error);
+    res.status(500).json({ error: 'Could not restore your sign-in session.' });
+  }
+});
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const token = readSessionToken(req);
+    if (token) await sessions.deleteOne({ tokenHash: createHash('sha256').update(token).digest('hex') });
+    res.setHeader('Set-Cookie', sessionCookie('', 0));
+    res.status(204).end();
+  } catch (error) {
+    console.error('Could not sign out:', error);
+    res.status(500).json({ error: 'Could not sign out. Please try again.' });
+  }
+});
+
 app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'ReliefLink India API', database: 'mongodb' }));
 app.get('/api/sources', (_req, res) => res.json({ sources: OFFICIAL_SOURCES, liveDataConnected: false }));
-app.get('/api/state', async (_req, res) => {
+app.get('/api/state', requireAuth, async (_req, res) => {
   try { res.json(await getWorkspaceState()); } catch (error) { console.error('Could not read workspace data:', error); res.status(500).json({ error: 'Could not read workspace data.' }); }
 });
-app.put('/api/state', async (req, res) => {
+app.put('/api/state', requireAuth, async (req, res) => {
   let clean;
   try { clean = cleanState(req.body); } catch (error) { return res.status(400).json({ error: error.message }); }
   try { res.json(await saveWorkspaceState(clean)); } catch (error) { console.error('Could not save workspace data:', error); res.status(500).json({ error: 'Could not save workspace data.' }); }
 });
-app.patch('/api/state', async (req, res) => {
+app.patch('/api/state', requireAuth, async (req, res) => {
   try { res.json(await synchronizeWorkspaceChanges(req.body)); } catch (error) {
     if (error instanceof TypeError) return res.status(400).json({ error: error.message });
     console.error('Could not synchronize workspace changes:', error);

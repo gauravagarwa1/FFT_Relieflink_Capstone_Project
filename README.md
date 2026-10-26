@@ -17,7 +17,8 @@ This version is rewritten without React, TypeScript, Vite or JSX. The frontend u
 - Needs map using Leaflet and OpenStreetMap tiles (internet required)
 - JSON workspace backup import/export and CSV exports for Excel/Power BI
 - Node.js API persists records in MongoDB
-- Every role collects a verification ID at sign-in and saves it in the shared `userProfiles` collection
+- Email/password account registration and sign-in, with salted password hashes and server-managed sessions
+- Every role collects a verification ID at registration and saves it in the shared `userProfiles` collection
 - Submitted incidents, resource needs, donor offers, pledges and individual requests retain the submitting account's verification ID; administrator review decisions retain the reviewer's ID
 - Each submission appears in the shared dashboard and all active sessions refresh from the API every five seconds
 - New record changes are synchronized by ID so concurrent NGO and donor submissions do not replace another user's newer records
@@ -33,7 +34,7 @@ This version is rewritten without React, TypeScript, Vite or JSX. The frontend u
 2. Open the extracted `relieflink-html-node` folder in VS Code.
 3. Open Terminal → New Terminal.
 4. Run `npm install`.
-5. Copy `.env.example` to `.env` beside `server.js`. Its default URI uses local MongoDB at `127.0.0.1:27017`; for Atlas, replace it with your Atlas connection string and allow the server's IP address in Atlas Network Access. Keep `.env` private; do not commit it or paste the URI into chat.
+5. Copy `.env.example` to `.env` beside `server.js`. Its default URI uses local MongoDB at `127.0.0.1:27017`; for Atlas, replace it with your Atlas connection string and allow the server's IP address in Atlas Network Access. Set a private `ADMIN_SIGNUP_CODE` in `.env` if administrator registration is needed. Keep `.env` private; do not commit it or paste credentials into chat.
 6. Run `npm start` (or `npm run dev`). The server requires MongoDB and will not start if the connection URL is missing or MongoDB is unreachable. The terminal confirms the database name after a successful connection.
 7. Open `http://localhost:4000` in your browser.
 
@@ -42,7 +43,7 @@ The login and dashboards are served by the same Node.js process. There is no sep
 If the dashboard cannot load, verify the MongoDB connection message in the terminal and open `http://localhost:4000` (not the HTML file or a separate Live Server port). An empty requests panel means no NGO requests have been submitted to the database; official portal links are references and do not import live records.
 
 ## Important workflow
-1. Sign in as the Administrator demo role.
+1. Create an account with an available role and sign in using its email and password. Administrator registration requires the invitation code configured by the system owner.
 2. Create a disaster report and attach evidence; it starts as Pending review.
 3. Review it and add a reason before marking Verified or Rejected.
 4. Sign in as NGO partner (or Shelter manager), using the same email address on each device/session for that organisation's dashboard, and submit a resource request linked to a verified incident with separate evidence of the exact need.
@@ -56,11 +57,11 @@ Each form submission is saved to the shared MongoDB database; the administrator'
 ## Data
 Workspace records are stored in MongoDB only. JSON import in the UI replaces the active workspace. JSON export is a portable backup; CSV exports are for analysis and cannot restore the workspace. Existing local SQLite files are no longer read or written.
 
-Every role must provide a verification ID at sign-in; NGO/shelter accounts must also provide an email for matching their records across sessions. IDs are saved in `userProfiles`; NGO IDs are also retained in the legacy-compatible `ngoProfiles` collection and copied onto resource requests for administrator review. IDs remain user-provided and unverified; this is not authentication or proof of registration.
+Every account requires an email address, a password of at least 12 characters, and a verification ID at registration. IDs are saved in `userProfiles`; NGO IDs are also retained in the legacy-compatible `ngoProfiles` collection and copied onto resource requests for administrator review. IDs remain user-provided and unverified; they are not proof of registration.
 
 ## Prototype and safety limitations
-- Login is a demo role selector, not authentication. Verification IDs are stored as supplied and are not checked against NGO Darpan or any other registry. Do not use for sensitive personal data or actual relief distribution.
-- UI role checks are not security. API endpoints do not enforce user identity or roles. A public deployment requires real authentication, server-side authorisation, database transactions, audit logs, private evidence storage, file scanning, rate limiting, backups and validation.
+- Passwords are salted and hashed on the server; browser sessions use HTTP-only cookies. Administrator signup requires the private `ADMIN_SIGNUP_CODE`. Verification IDs are user-provided and are not checked against NGO Darpan or any other registry.
+- The API requires a signed-in session, but role-specific access controls and per-record API filtering are not implemented; signed-in users can still access shared workspace records. Do not use this prototype for sensitive personal data or actual relief distribution. A public deployment also requires server-side authorization, database transactions, audit logs, private evidence storage, file scanning, rate limiting, backups and validation.
 - Evidence upload is limited to 1 MB per file in the browser demo and stores evidence as a data URL in MongoDB. Avoid sensitive personal information.
 - The source directory links to official portals but does not scrape or query government/NGO systems. data.gov.in API use requires a registered API key and selected dataset; Google Maps search links need no key, but map tiles are not Google Maps.
 - NGO Darpan IDs and uploaded/source-linked evidence are not automatically authenticated. Administrators must verify the NGO registration and incident directly with the official source and record their decision and review note.
@@ -77,7 +78,7 @@ The left navigation and overview dashboard now change by demo role. The underlyi
 - **Volunteer:** verified public incidents and verified open needs; volunteer assignment/scheduling is not implemented.
 - **Person in need:** only their own assistance requests and status; no other applicants' request list.
 
-These are **front-end demo filters**, not real security boundaries. `/api/state` still exposes shared records to any caller and the role selector is not authentication. Do not use real identity documents or victim information until server-side authentication, authorisation, per-record API filtering, and secure evidence storage are implemented.
+These are **front-end role filters**, not complete authorization boundaries. `/api/state` requires a signed-in account but exposes shared records to all signed-in users. Do not use real identity documents or victim information until server-side role authorization, per-record API filtering, and secure evidence storage are implemented.
 
 ## Complete project package
 
@@ -91,4 +92,4 @@ This folder includes the full ReliefLink India Node.js/Express project, role-spe
 5. Run `npm start`.
 6. Open `http://localhost:4000` in your browser.
 
-The role-specific workspace filters are currently a frontend demo. Do not use this version with real personal or sensitive data until server-side authentication, authorization, and secure evidence storage are implemented.
+The role-specific workspace filters are currently a frontend demo. Do not use this version with real personal or sensitive data until server-side role authorization and secure evidence storage are implemented.

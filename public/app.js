@@ -10,6 +10,7 @@ let state = structuredClone(EMPTY_STATE);
 let lastSyncedState = structuredClone(EMPTY_STATE);
 let officialSources = [];
 let currentUser = null;
+let isCreatingAccount = false;
 let currentPage = 'overview';
 let currentMap = null;
 let refreshTimer = null;
@@ -29,12 +30,49 @@ function hasAdmin() { return currentUser?.role === 'Administrator'; }
 function canManageNeeds() { return ['Administrator', 'NGO partner', 'Shelter manager'].includes(currentUser?.role); }
 function isNgo() { return ['NGO partner', 'Shelter manager'].includes(currentUser?.role); }
 function updateLoginIdentityRequirement() {
-  const isNgoRole = ['NGO partner', 'Shelter manager'].includes($('#userRole').value);
-  $('#userEmail').required = isNgoRole;
-  $('#verificationId').required = true;
-  $('.optional').textContent = isNgoRole ? 'Required for NGO record matching' : 'Optional';
+  const isAdministrator = $('#userRole').value === 'Administrator';
+  $('#adminCodeField').hidden = !isCreatingAccount || !isAdministrator;
+  $('#adminSignupCode').required = isCreatingAccount && isAdministrator;
 }
-function profileIdForUser(user) { return `${user.role.toLowerCase()}:${user.email || user.verificationId.toLowerCase()}`; }
+function setAccountMode(createAccount) {
+  isCreatingAccount = createAccount;
+  $('#nameField').hidden = !createAccount;
+  $('#roleField').hidden = !createAccount;
+  $('#verificationField').hidden = !createAccount;
+  $('#confirmPasswordField').hidden = !createAccount;
+  $('#userName').required = createAccount;
+  $('#verificationId').required = createAccount;
+  $('#confirmPassword').required = createAccount;
+  $('#userPassword').autocomplete = createAccount ? 'new-password' : 'current-password';
+  $('#passwordRequirement').textContent = createAccount ? '12+ characters' : 'Required';
+  $('#loginEyebrow').textContent = createAccount ? 'JOIN RELIEFLINK INDIA' : 'WELCOME BACK';
+  $('#loginTitle').textContent = createAccount ? 'Create your ReliefLink account' : 'Sign in to your workspace';
+  $('#loginDescription').textContent = createAccount
+    ? 'Create an account with your email and a password. Verified public incidents and resource needs are shared; personal records are filtered by role.'
+    : 'Sign in with the email address and password you used to create your account.';
+  $('#loginSubmitLabel').textContent = createAccount ? 'Create account' : 'Sign in';
+  $('#accountModePrompt').textContent = createAccount ? 'Already have a profile?' : 'New to ReliefLink India?';
+  $('#accountModeToggle').textContent = createAccount ? 'Sign in' : 'Create account';
+  $('#accountModeToggle').setAttribute('aria-label', createAccount ? 'Sign in to an existing profile' : 'Create a new account');
+  $('#userPassword').value = '';
+  $('#confirmPassword').value = '';
+  $('#adminSignupCode').value = '';
+  updateLoginIdentityRequirement();
+}
+function profileIdForUser(user) { return `${user.role.toLowerCase()}:${user.email}`; }
+async function enterWorkspace(user) {
+  currentUser = user;
+  if (!await loadState()) { currentUser = null; return false; }
+  $('#loginView').classList.add('hidden');
+  $('#appView').classList.remove('hidden');
+  $('#headerName').textContent = currentUser.name;
+  $('#headerRole').textContent = currentUser.role;
+  $('#avatar').textContent = (currentUser.name || 'A').slice(0, 1).toUpperCase();
+  renderPage('overview');
+  updateCounts();
+  startLiveRefresh();
+  return true;
+}
 function escapeCSV(value) { const s = String(value ?? ''); return `"${s.replaceAll('"', '""')}"`; }
 function downloadFile(name, contents, type = 'application/json') { const blob = new Blob([contents], { type }); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url); }
 function safeHttpUrl(value) { try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) ? url.href : ''; } catch { return ''; } }
@@ -56,7 +94,7 @@ async function loadState() {
     $('#databaseStatus').textContent = 'Live MongoDB sync';
   } catch (e) {
     console.error(e);
-    showToast('Could not load shared dashboard data. Check that the Node.js server is running, then sign in again.', true);
+    showToast('Could not load shared dashboard data. Check that the Node.js server is running, then try signing up again.', true);
     return false;
   }
   return true;
@@ -174,40 +212,57 @@ function applyRoleNavigation() {
 
 $('#loginForm').addEventListener('submit', async event => {
   event.preventDefault();
-  const name = $('#userName').value.trim();
-  if (!name) return showToast('Please enter your name.', true);
-  currentUser = { name, email: $('#userEmail').value.trim().toLowerCase(), role: $('#userRole').value, verificationId: $('#verificationId').value.trim() };
-  if (!await loadState()) { currentUser = null; return; }
-  if (!currentUser.verificationId) { currentUser = null; return showToast('Enter the account verification ID.', true); }
-  const existingProfile = state.userProfiles.find(item => item.id === profileIdForUser(currentUser));
-  const profile = {
-    ...existingProfile,
-    id: profileIdForUser(currentUser),
-    email: currentUser.email,
-    name: currentUser.name,
-    role: currentUser.role,
-    verificationId: currentUser.verificationId,
-    ngoProofId: isNgo() ? currentUser.verificationId : '',
-    updatedAt: new Date().toISOString()
+  const credentials = {
+    email: $('#userEmail').value.trim().toLowerCase(),
+    password: $('#userPassword').value
   };
-  state.userProfiles = [...state.userProfiles.filter(item => item.id !== profile.id), profile];
-  if (isNgo()) {
-    const existingNgoProfile = state.ngoProfiles.find(item => item.email === profile.email) || {};
-    state.ngoProfiles = [
-      ...state.ngoProfiles.filter(item => item.email !== profile.email),
-      { ...existingNgoProfile, id: profile.email, email: profile.email, name: profile.name, ngoProofId: currentUser.verificationId, role: profile.role, updatedAt: profile.updatedAt }
-    ];
+  if (isCreatingAccount) {
+    if ($('#userPassword').value !== $('#confirmPassword').value) return showToast('Passwords do not match.', true);
+    Object.assign(credentials, {
+      name: $('#userName').value.trim(),
+      role: $('#userRole').value,
+      verificationId: $('#verificationId').value.trim(),
+      adminSignupCode: $('#adminSignupCode').value
+    });
   }
-  if (!await saveState()) { currentUser = null; return; }
-  sessionStorage.setItem('relieflink_demo_user', JSON.stringify(currentUser));
-  $('#loginView').classList.add('hidden'); $('#appView').classList.remove('hidden');
-  $('#headerName').textContent = currentUser.name; $('#headerRole').textContent = currentUser.role; $('#avatar').textContent = currentUser.name.slice(0, 1).toUpperCase();
-  renderPage('overview'); updateCounts(); startLiveRefresh();
+  try {
+    const response = await fetch(isCreatingAccount ? '/api/auth/register' : '/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(credentials)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Authentication failed.');
+    $('#userPassword').value = '';
+    $('#confirmPassword').value = '';
+    await enterWorkspace(result.user);
+  } catch (error) {
+    console.error('Authentication request failed:', error);
+    showToast(error.message || 'Could not authenticate your account.', true);
+  }
 });
-function logout() { currentUser = null; clearInterval(refreshTimer); refreshTimer = null; sessionStorage.removeItem('relieflink_demo_user'); $('#appView').classList.add('hidden'); $('#loginView').classList.remove('hidden'); if (currentMap) { currentMap.remove(); currentMap = null; } }
+async function logout() {
+  try {
+    const response = await fetch('/api/auth/logout', { method: 'POST' });
+    if (!response.ok) throw new Error('Could not sign out from the server.');
+  } catch (error) {
+    console.error(error);
+    showToast(error.message, true);
+    return;
+  }
+  currentUser = null;
+  clearInterval(refreshTimer);
+  refreshTimer = null;
+  $('#appView').classList.add('hidden');
+  $('#loginView').classList.remove('hidden');
+  setAccountMode(false);
+  if (currentMap) { currentMap.remove(); currentMap = null; }
+}
 $('#logoutBtn').addEventListener('click', logout); $('#topLogout').addEventListener('click', logout);
 $('#topProfile').addEventListener('click', () => renderPage('profile'));
 $('#userRole').addEventListener('change', updateLoginIdentityRequirement);
+$('#accountModeToggle').addEventListener('click', () => setAccountMode(!isCreatingAccount));
+setAccountMode(false);
 updateLoginIdentityRequirement();
 $('#menuToggle').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
 $('#navigation').addEventListener('click', event => { const btn = event.target.closest('[data-page]'); if (!btn) return; renderPage(btn.dataset.page); $('#sidebar').classList.remove('open'); });
@@ -378,7 +433,6 @@ function openProfileEditor() {
       }
       if (!await saveState()) throw new Error('Profile changes were not saved. Please try again.');
       currentUser = { ...currentUser, ...values };
-      sessionStorage.setItem('relieflink_demo_user', JSON.stringify(currentUser));
       renderPage('profile');
       showToast('Personal information saved.');
     }
@@ -585,45 +639,17 @@ function exportCSV(kind) { const config={incidents:{rows:state.incidents,fields:
 
 $('#pageContent').addEventListener('change', async event => { if(event.target.id!=='importBackup')return; if(!hasAdmin()) return showToast('Only administrators can restore a full workspace backup.',true); const file=event.target.files?.[0]; event.target.value=''; if(!file)return; if(file.size>12*1024*1024)return showToast('Backup is larger than the 12 MB import limit.',true); let parsed; try{parsed=JSON.parse(await file.text());}catch{return showToast('That file is not valid JSON.',true);} if(!parsed||typeof parsed!=='object'||COLLECTIONS.some(k=>parsed[k]!==undefined&&!Array.isArray(parsed[k])))return showToast('Backup structure is invalid. Export a ReliefLink JSON backup.',true); if(!confirm('Importing will replace the current workspace data. Have you exported a backup of current data? Continue?'))return; state={...structuredClone(EMPTY_STATE),...Object.fromEntries(COLLECTIONS.map(k=>[k,Array.isArray(parsed[k])?parsed[k]:[]]))}; stateDirty=true; try{const response=await fetch('/api/state',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(state)}); if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error||'Import failed');} state={...structuredClone(EMPTY_STATE),...(await response.json())};lastSyncedState=structuredClone(state);stateDirty=false;renderPage('data');updateCounts();showToast('JSON backup imported.');}catch(error){console.error(error);showToast(error.message||'Could not import backup.',true);} });
 
-// Optional role-based nudges: this is a UI demo only, not server-side authorisation.
+// Role-based navigation is a presentation aid; the API also requires a server-side session.
 async function init() {
-  const saved=sessionStorage.getItem('relieflink_demo_user');
-  if (!saved) return;
   try {
-    currentUser = JSON.parse(saved);
-    currentUser.email = (currentUser.email || '').trim().toLowerCase();
-    currentUser.role = ROLES.includes(currentUser.role) ? currentUser.role : 'Administrator';
-    $('#userName').value = currentUser.name || '';
-    $('#userEmail').value = currentUser.email || '';
-    $('#userRole').value = currentUser.role;
-    updateLoginIdentityRequirement();
-    if (!await loadState()) { currentUser = null; return; }
-    const profile = state.userProfiles.find(item => item.email === currentUser.email && item.role === currentUser.role)
-      || state.ngoProfiles.find(item => item.email === currentUser.email && item.role === currentUser.role);
-    currentUser.verificationId = currentUser.verificationId || profile?.verificationId || profile?.ngoProofId || '';
-    for (const field of ['phone', 'area', 'district', 'state', 'organizationName']) {
-      currentUser[field] = profile?.[field] || currentUser[field] || '';
-    }
-    if (!currentUser.verificationId) {
-      sessionStorage.removeItem('relieflink_demo_user');
-      currentUser = null;
-      showToast('Please sign in again and enter your account verification ID.', true);
-      return;
-    }
-    $('#verificationId').value = currentUser.verificationId;
-    $('#loginView').classList.add('hidden');
-    $('#appView').classList.remove('hidden');
-    $('#headerName').textContent = currentUser.name;
-    $('#headerRole').textContent = currentUser.role;
-    $('#avatar').textContent = (currentUser.name || 'A').slice(0, 1).toUpperCase();
-    renderPage('overview');
-    updateCounts();
-    startLiveRefresh();
+    const response = await fetch('/api/auth/session');
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Could not restore your sign-in session.');
+    if (result.user) await enterWorkspace(result.user);
   } catch (error) {
-    console.error('Could not restore the saved demo session:', error);
-    sessionStorage.removeItem('relieflink_demo_user');
+    console.error('Could not restore the authenticated session:', error);
     currentUser = null;
-    showToast('Could not restore your demo session. Please sign in again.', true);
+    showToast(error.message || 'Could not restore your sign-in session.', true);
   }
 }
 window.addEventListener('focus', refreshWorkspace);
