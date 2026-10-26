@@ -28,6 +28,15 @@ const OFFICIAL_SOURCES = [
 ];
 
 app.use(express.json({ limit: '12mb' }));
+app.use((req, _res, next) => {
+  if (!Buffer.isBuffer(req.body) || req.body.length === 0) return next();
+  try {
+    req.body = JSON.parse(req.body.toString('utf8'));
+    next();
+  } catch {
+    next(new SyntaxError('Invalid JSON.'));
+  }
+});
 app.use(express.static(path.join(__dirname, 'public')));
 
 if (!process.env.MONGODB_URI) {
@@ -268,7 +277,10 @@ app.post('/api/auth/register', async (req, res) => {
     return res.status(400).json({ error: 'Enter a valid name, email, role, verification ID, and password of at least 12 characters.' });
   }
   if (role === 'Administrator' && (!process.env.ADMIN_SIGNUP_CODE || adminSignupCode !== process.env.ADMIN_SIGNUP_CODE)) {
-    return res.status(403).json({ error: 'Administrator registration requires a valid invitation code from the system owner.' });
+    const error = process.env.ADMIN_SIGNUP_CODE
+      ? 'Administrator invitation code is incorrect.'
+      : 'Administrator registration is disabled until the system owner configures ADMIN_SIGNUP_CODE.';
+    return res.status(403).json({ error });
   }
 
   try {
@@ -367,7 +379,11 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ error: 'Unexpected server error.' });
 });
 
-app.listen(PORT, () => {
-  console.log(`ReliefLink India running at http://localhost:${PORT}`);
-  console.log(`MongoDB connected: ${mongoDb.databaseName}`);
-});
+export { app };
+
+if (process.env.NETLIFY !== 'true') {
+  app.listen(PORT, () => {
+    console.log(`ReliefLink India running at http://localhost:${PORT}`);
+    console.log(`MongoDB connected: ${mongoDb.databaseName}`);
+  });
+}

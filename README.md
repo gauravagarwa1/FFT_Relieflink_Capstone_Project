@@ -29,18 +29,29 @@ This version is rewritten without React, TypeScript, Vite or JSX. The frontend u
 - npm
 - Internet connection for Google Fonts and map tiles (core UI/API runs locally)
 
-## Run on Windows / VS Code
+## Run locally on Windows / VS Code
 1. Extract the ZIP.
 2. Open the extracted `relieflink-html-node` folder in VS Code.
 3. Open Terminal → New Terminal.
 4. Run `npm install`.
-5. Copy `.env.example` to `.env` beside `server.js`. Its default URI uses local MongoDB at `127.0.0.1:27017`; for Atlas, replace it with your Atlas connection string and allow the server's IP address in Atlas Network Access. Set a private `ADMIN_SIGNUP_CODE` in `.env` if administrator registration is needed. Keep `.env` private; do not commit it or paste credentials into chat.
+5. Copy `.env.example` to `.env` beside `server.js`. The example file is only a template and is never loaded automatically. Set `MONGODB_URI` to your local MongoDB or Atlas connection string and set a private `ADMIN_SIGNUP_CODE` if administrator registration is needed. Keep `.env` private; do not commit it or paste credentials into chat.
 6. Run `npm start` (or `npm run dev`). The server requires MongoDB and will not start if the connection URL is missing or MongoDB is unreachable. The terminal confirms the database name after a successful connection.
 7. Open `http://localhost:4000` in your browser.
 
 The login and dashboards are served by the same Node.js process. There is no separate Vite server. API health check: `http://localhost:4000/api/health`; current workspace data: `http://localhost:4000/api/state`; official source catalog: `http://localhost:4000/api/sources`. The health endpoint reports MongoDB as the active database. The web app refreshes workspace records every five seconds. `PATCH /api/state` synchronizes changes by record; `PUT /api/state` intentionally replaces the whole workspace for backup restore.
 
 If the dashboard cannot load, verify the MongoDB connection message in the terminal and open `http://localhost:4000` (not the HTML file or a separate Live Server port). An empty requests panel means no NGO requests have been submitted to the database; official portal links are references and do not import live records.
+
+## Deploy to Netlify
+This project includes a Netlify Functions adapter for the Express API. Netlify serves the static files from `public/` and rewrites `/api/*` requests to the function. MongoDB must be reachable by the deployed function.
+
+1. Push this project to a GitHub repository. Do not add `.env`, MongoDB credentials, or invitation codes to Git.
+2. In Netlify, choose **Add new site → Import an existing project**, select the repository, and deploy using the included `netlify.toml` settings.
+3. In the Netlify site's **Environment variables**, add `MONGODB_URI` (your MongoDB Atlas connection string), `MONGODB_DB_NAME` (for example, `relieflink`), and a private `ADMIN_SIGNUP_CODE` of your choice. Set them for the deploy contexts you use, then trigger a new deploy. Do not use the example value as an invitation code.
+4. Set MongoDB Atlas Network Access so Netlify Functions can connect. Netlify Functions do not have a fixed outbound IP on standard plans; allowing `0.0.0.0/0` makes the cluster reachable from any IP and is not recommended for sensitive/production data. Prefer a hosting/network setup with restricted egress, and always use a dedicated database user with a strong password and least-privilege access.
+5. Open the Netlify site. Create a regular account using **Create account**. Administrator registration additionally requires the exact `ADMIN_SIGNUP_CODE` configured in Netlify. A code entered into `.env.example` is not used by either local Node.js or Netlify.
+
+The Netlify API health check is `<your-site-url>/api/health`. If environment variables are changed, redeploy so new function instances receive them. Netlify Functions have execution and payload limits; this prototype's workspace API accepts uploads up to 12 MB at the Express JSON parser, so large evidence/backup uploads may exceed hosting limits.
 
 ## Important workflow
 1. Create an account with an available role and sign in using its email and password. Administrator registration requires the invitation code configured by the system owner.
