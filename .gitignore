@@ -5,3 +5,5 @@ npm-debug.log*
 data/relieflink.sqlite
 data/relieflink.sqlite-shm
 data/relieflink.sqlite-wal
+
+.vercel
