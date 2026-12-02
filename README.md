@@ -134,9 +134,13 @@ The frontend refreshes shared workspace data periodically. JSON import replaces 
 
 The official portal directory provides reference links only. It does not scrape or query government or NGO systems. An uploaded file does not prove that a disaster occurred; incident and resource claims require independent review.
 
-## Screenshots and live demo
+## Browser screenshot
 
-No application screenshots or verified public demo URL are currently committed in this repository. Capture real views of the landing/workspace screen, incident review, resource request flow, and needs map, then add them under `docs/screenshots/` with Markdown links here. Do not present illustrative emergency data as a real case.
+The image below is an actual Chromium capture of the login screen rendered from the repository's Express-served `public/index.html`. This capture intentionally shows the unauthenticated entry page only. MongoDB-backed user actions were not tested in this screenshot job because no database credentials are supplied to the CI runner.
+
+![ReliefLink India login screen](docs/screenshots/01-relieflink-login-screen.png)
+
+No live demo URL is claimed as verified by this repository README.
 
 ## Security and prototype limitations
 
