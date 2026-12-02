@@ -1,94 +1,158 @@
-# ReliefLink India — HTML, CSS, JavaScript + Node.js
+# ReliefLink India — Disaster Relief & Resource Coordination
 
-This version is rewritten without React, TypeScript, Vite or JSX. The frontend uses plain HTML, CSS and browser JavaScript. The backend uses Node.js and Express.
+![Node.js](https://img.shields.io/badge/Node.js-22.5%2B-339933?logo=nodedotjs&logoColor=white)
+![Express](https://img.shields.io/badge/Express-5.x-000000?logo=express)
+![MongoDB](https://img.shields.io/badge/Database-MongoDB-47A248?logo=mongodb&logoColor=white)
+![JavaScript](https://img.shields.io/badge/Frontend-Vanilla%20JavaScript-F7DF1E?logo=javascript&logoColor=black)
 
-## Features
-- Separate workspace entry screen with administrator, NGO partner, shelter manager, donor, volunteer and beneficiary dashboards/workflows
-- Dedicated role-specific profile dashboards for administrators and NGO/shelter accounts, with their own workspace metrics and relevant shortcuts
-- Editable personal profiles save phone and location details, plus an optional organisation/shelter name, in the active workspace database
-- Disaster incident reports with evidence attachment and administrator review
-- Resource requests linked to verified incidents, with separate evidence and review
-- Donor offers and matching against verified open needs
-- Pledges and delivery status tracking
-- Individual assistance requests
-- Proof & verification portal with NDMA, NRSC/ISRO NDEM, IMD, SACHET, NGO Darpan and data.gov.in reference portals
-- Separate disaster and item-specific evidence, official source URLs, reviewer notes and review dates
-- Google Maps location-search links for incident and aid locations (the embedded needs map continues to use OpenStreetMap)
-- Needs map using Leaflet and OpenStreetMap tiles (internet required)
-- JSON workspace backup import/export and CSV exports for Excel/Power BI
-- Node.js API persists records in MongoDB
-- Every role collects a verification ID at sign-in and saves it in the shared `userProfiles` collection
-- Submitted incidents, resource needs, donor offers, pledges and individual requests retain the submitting account's verification ID; administrator review decisions retain the reviewer's ID
-- Each submission appears in the shared dashboard and all active sessions refresh from the API every five seconds
-- New record changes are synchronized by ID so concurrent NGO and donor submissions do not replace another user's newer records
-- The database starts empty; dashboard records come from actual form/API submissions rather than fabricated emergency examples
+ReliefLink India is a role-based prototype for coordinating disaster reports, resource requests, donor offers, pledges, and delivery updates between administrators, NGOs, shelter managers, donors, volunteers, and people requesting assistance.
 
-## Requirements
-- Node.js 22.5 or newer (uses Node's built-in `.env` loader)
+The current repository version uses **HTML, CSS, browser JavaScript, Node.js, Express, and MongoDB**. It does not use React, TypeScript, Vite, or JSX.
+
+## What it includes
+
+- Separate workspaces and role-oriented screens for administrators, NGO partners, shelter managers, donors, volunteers, and beneficiaries.
+- Disaster incident submissions with evidence attachments and administrator review.
+- Resource requests linked to verified incidents, with separate supporting evidence and review.
+- Donor offers, matching against verified open needs, pledges, and delivery-status tracking.
+- Individual assistance requests.
+- A reference directory linking to official portals such as NDMA, NRSC/ISRO NDEM, IMD, SACHET, NGO Darpan, and data.gov.in.
+- Map-based needs visualization using Leaflet and OpenStreetMap tiles; Google Maps search links are also provided for locations.
+- JSON workspace backup import/export and CSV exports for analysis in tools such as Excel or Power BI.
+- Shared MongoDB persistence and periodic workspace refresh while sessions are open.
+- Empty initial workspace data: dashboard records are created from application submissions, not fabricated emergency examples.
+
+## Technology
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | HTML, CSS, vanilla JavaScript |
+| Backend | Node.js, Express 5 |
+| Database | MongoDB |
+| Mapping | Leaflet, OpenStreetMap |
+| Hosting adapters/configuration | Vercel and Netlify configuration files are included |
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U[Role-based browser workspace] --> JS[public/app.js]
+    JS --> API[Express API in server.js]
+    API --> DB[(MongoDB)]
+    JS --> MAP[Leaflet map and OpenStreetMap tiles]
+    API --> HEALTH[/api/health]
+    API --> SOURCES[/api/sources]
+    API --> STATE[/api/state]
+```
+
+The browser application is served from `public/`. The Express application handles API requests and persists workspace state in MongoDB. The Netlify function adapter imports the Express app through `serverless-http`; `vercel.json` routes requests to `server.js`.
+
+## Run locally
+
+**Requirements**
+- Node.js **22.5 or newer**
 - npm
-- Internet connection for Google Fonts and map tiles (core UI/API runs locally)
+- A MongoDB instance (local MongoDB or MongoDB Atlas)
+- Internet access for map tiles and externally hosted fonts
 
-## Run on Windows / VS Code
-1. Extract the ZIP.
-2. Open the extracted `relieflink-html-node` folder in VS Code.
-3. Open Terminal → New Terminal.
-4. Run `npm install`.
-5. Copy `.env.example` to `.env` beside `server.js`. Its default URI uses local MongoDB at `127.0.0.1:27017`; for Atlas, replace it with your Atlas connection string and allow the server's IP address in Atlas Network Access. Keep `.env` private; do not commit it or paste the URI into chat.
-6. Run `npm start` (or `npm run dev`). The server requires MongoDB and will not start if the connection URL is missing or MongoDB is unreachable. The terminal confirms the database name after a successful connection.
-7. Open `http://localhost:4000` in your browser.
+### Windows PowerShell
 
-The login and dashboards are served by the same Node.js process. There is no separate Vite server. API health check: `http://localhost:4000/api/health`; current workspace data: `http://localhost:4000/api/state`; official source catalog: `http://localhost:4000/api/sources`. The health endpoint reports MongoDB as the active database. The web app refreshes workspace records every five seconds. `PATCH /api/state` synchronizes changes by record; `PUT /api/state` intentionally replaces the whole workspace for backup restore.
+```powershell
+npm install
+Copy-Item .env.example .env
+```
 
-If the dashboard cannot load, verify the MongoDB connection message in the terminal and open `http://localhost:4000` (not the HTML file or a separate Live Server port). An empty requests panel means no NGO requests have been submitted to the database; official portal links are references and do not import live records.
+### macOS / Linux
+
+```bash
+npm install
+cp .env.example .env
+```
+
+Edit `.env` and set the MongoDB connection and database name:
+
+```env
+MONGODB_URI=mongodb://localhost:27017/
+MONGODB_DB_NAME=relieflink
+```
+
+For MongoDB Atlas, use your Atlas connection string and ensure the deployment's network access settings allow the connection. Keep `.env` private.
+
+Start the application:
+
+```bash
+npm start
+```
+
+For development with automatic restart:
+
+```bash
+npm run dev
+```
+
+Open **http://localhost:4000**. The same Node.js process serves the frontend and API; do not open the HTML file directly or use a separate Live Server port.
+
+## Useful endpoints
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/health` | Health check and database status |
+| GET | `/api/state` | Read current workspace state |
+| PATCH | `/api/state` | Synchronize changed records |
+| PUT | `/api/state` | Replace workspace state (used for restore) |
+| GET | `/api/sources` | Read the official-source reference catalogue |
+
+The frontend refreshes shared workspace data periodically. JSON import replaces the active workspace; export creates a portable backup. CSV exports are intended for analysis and do not restore the workspace.
+
+## Main project files
+
+```text
+.
+├── server.js                 # Express app, MongoDB connection, and API routes
+├── package.json              # Scripts and dependencies
+├── .env.example              # Local environment-variable template
+├── public/
+│   ├── index.html            # Main application structure
+│   ├── app.js                # Browser state, API calls, role views, and events
+│   ├── styles.css            # Main UI styling
+│   └── dashboard.css         # Dashboard styling
+├── netlify/functions/api.js  # Netlify serverless adapter
+├── vercel.json               # Vercel routing configuration
+├── CODE_WALKTHROUGH.md       # Guided reading order for the code
+└── ROLE_WORKSPACES.md        # Role workspace notes
+```
 
 ## Important workflow
-1. Sign in as the Administrator demo role.
-2. Create a disaster report and attach evidence; it starts as Pending review.
-3. Review it and add a reason before marking Verified or Rejected.
-4. Sign in as NGO partner (or Shelter manager), using the same email address on each device/session for that organisation's dashboard, and submit a resource request linked to a verified incident with separate evidence of the exact need.
-5. Administrator reviews that resource request separately.
-6. Sign in as Donor and publish an offer. Match it only to verified open needs.
-7. Record a pledge and update delivery status after confirming the handover.
-8. Keep the NGO dashboard open to see new requests, pledges and received quantities synchronize from the shared MongoDB database.
 
-Each form submission is saved to the shared MongoDB database; the administrator's incoming-request panel and the submitting NGO's dashboard refresh automatically while open. No public sample emergencies are seeded. New submissions made directly by an administrator appear in the review queues like other records.
+1. Sign in using the Administrator demo role.
+2. Submit a disaster incident report with evidence; it enters the review queue.
+3. Review the incident and record a reason before marking it verified or rejected.
+4. Sign in as an NGO partner or shelter manager and submit a resource request linked to a verified incident.
+5. Review the resource request separately.
+6. Sign in as a donor, publish an offer, and match it only to verified open needs.
+7. Record a pledge and update delivery status after the handover is confirmed.
 
-## Data
-Workspace records are stored in MongoDB only. JSON import in the UI replaces the active workspace. JSON export is a portable backup; CSV exports are for analysis and cannot restore the workspace. Existing local SQLite files are no longer read or written.
+The official portal directory provides reference links only. It does not scrape or query government or NGO systems. An uploaded file does not prove that a disaster occurred; incident and resource claims require independent review.
 
-Every role must provide a verification ID at sign-in; NGO/shelter accounts must also provide an email for matching their records across sessions. IDs are saved in `userProfiles`; NGO IDs are also retained in the legacy-compatible `ngoProfiles` collection and copied onto resource requests for administrator review. IDs remain user-provided and unverified; this is not authentication or proof of registration.
+## Screenshots and live demo
 
-## Prototype and safety limitations
-- Login is a demo role selector, not authentication. Verification IDs are stored as supplied and are not checked against NGO Darpan or any other registry. Do not use for sensitive personal data or actual relief distribution.
-- UI role checks are not security. API endpoints do not enforce user identity or roles. A public deployment requires real authentication, server-side authorisation, database transactions, audit logs, private evidence storage, file scanning, rate limiting, backups and validation.
-- Evidence upload is limited to 1 MB per file in the browser demo and stores evidence as a data URL in MongoDB. Avoid sensitive personal information.
-- The source directory links to official portals but does not scrape or query government/NGO systems. data.gov.in API use requires a registered API key and selected dataset; Google Maps search links need no key, but map tiles are not Google Maps.
-- NGO Darpan IDs and uploaded/source-linked evidence are not automatically authenticated. Administrators must verify the NGO registration and incident directly with the official source and record their decision and review note.
-- A file upload does not prove a disaster occurred. Verify with official disaster-management authorities, district/state updates, IMD, police/fire services, and trusted local organisations. Review every exact resource need separately.
-- Sample/illustrative data must not be represented as a real verified emergency.
+No application screenshots or verified public demo URL are currently committed in this repository. Capture real views of the landing/workspace screen, incident review, resource request flow, and needs map, then add them under `docs/screenshots/` with Markdown links here. Do not present illustrative emergency data as a real case.
 
+## Security and prototype limitations
 
-## Role-specific workspaces (updated)
-The left navigation and overview dashboard now change by demo role. The underlying relief coordination records remain in one shared database on purpose, but the UI displays role-relevant records:
-- **Administrator:** all queues, verification decisions, all pledges/requests, and data import/export.
-- **NGO partner:** its own submitted needs/incidents and pledges linked to its needs, plus verified public needs and verified public incidents.
-- **Shelter manager:** NGO workflow plus approved/fulfilled individual requests for fulfilment.
-- **Donor:** its own offers and pledges; only verified open resource needs are available for matching.
-- **Volunteer:** verified public incidents and verified open needs; volunteer assignment/scheduling is not implemented.
-- **Person in need:** only their own assistance requests and status; no other applicants' request list.
+**This is a prototype, not a production disaster-response system.**
 
-These are **front-end demo filters**, not real security boundaries. `/api/state` still exposes shared records to any caller and the role selector is not authentication. Do not use real identity documents or victim information until server-side authentication, authorisation, per-record API filtering, and secure evidence storage are implemented.
+- The role selector is a demo interface, not real authentication. Verification IDs are user-provided and are not checked against NGO Darpan or another registry.
+- Role-specific views are front-end filters, not security boundaries. The shared state API is not protected by server-side identity and per-record authorization.
+- Do not enter real identity documents, victim information, sensitive contact details, or real relief-distribution records.
+- Evidence uploads are limited in the browser and stored as data URLs in MongoDB; avoid sensitive personal information.
+- A public deployment needs real authentication, server-side authorization, per-record API filtering, audit logs, secure/private evidence storage, file scanning, rate limiting, backups, input validation, and operational monitoring.
+- A source link or NGO identifier is not automatically authenticated. Verify organizations, incidents, and exact resource needs directly with trusted official sources and record the review decision.
 
-## Complete project package
+## Learning guide
 
-This folder includes the full ReliefLink India Node.js/Express project, role-specific demo workspaces, and readable CSS with animations, hover effects, and transitions.
+For a guided code-reading order, see [CODE_WALKTHROUGH.md](CODE_WALKTHROUGH.md). Start with `public/index.html`, follow its styles and `public/app.js`, then trace the API flow in `server.js`.
 
-### Run on Windows
-1. Install Node.js 22.5 or newer.
-2. Open this folder in VS Code.
-3. Open Terminal > New Terminal.
-4. Run `npm install`.
-5. Run `npm start`.
-6. Open `http://localhost:4000` in your browser.
+## Repository
 
-The role-specific workspace filters are currently a frontend demo. Do not use this version with real personal or sensitive data until server-side authentication, authorization, and secure evidence storage are implemented.
+[Browse the ReliefLink source code](https://github.com/gauravagarwa1/FFT_Relieflink_Capstone_Project)
