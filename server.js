@@ -45,14 +45,13 @@ app.use((req, _res, next) => {
 });
 app.use(express.static(path.join(__dirname, 'public')));
 
-if (!process.env.MONGODB_URI) {
-  throw new Error('MONGODB_URI is required. Add it to .env beside server.js before starting the server.');
-}
-
 const globalCache = globalThis.__relieflinkMongo || (globalThis.__relieflinkMongo = { client: null, db: null, initPromise: null });
 let mongoDb;
 
 async function ensureMongo() {
+  if (!process.env.MONGODB_URI) {
+    throw new Error('MONGODB_URI is required. Add it to .env beside server.js or Vercel Environment Variables.');
+  }
   if (globalCache.db && globalCache.initPromise) {
     await globalCache.initPromise;
     mongoDb = globalCache.db;
@@ -381,12 +380,22 @@ if (!process.env.VERCEL) {
   await ensureMongo();
 }
 
+app.get('/api/health', async (_req, res) => {
+  try {
+    await ensureMongo();
+    res.json({ ok: true, service: 'ReliefLink India API', database: 'mongodb', connected: true });
+  } catch (error) {
+    res.status(503).json({ ok: false, service: 'ReliefLink India API', database: 'mongodb', connected: false, error: error.message });
+  }
+});
+app.get('/api/sources', (_req, res) => res.json({ sources: OFFICIAL_SOURCES, liveDataConnected: false }));
+
 app.use('/api', async (_req, res, next) => {
   try {
     await ensureMongo();
     next();
-  } catch {
-    res.status(503).json({ error: 'Database unavailable. Check MONGODB_URI and network access.' });
+  } catch (error) {
+    res.status(503).json({ error: process.env.MONGODB_URI ? 'Database unavailable. Check MONGODB_URI and Atlas network access.' : error.message });
   }
 });
 
@@ -415,9 +424,6 @@ async function requireAuth(req, res, next) {
     res.status(500).json({ error: 'Authentication check failed.' });
   }
 }
-
-app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'ReliefLink India API', database: 'mongodb' }));
-app.get('/api/sources', (_req, res) => res.json({ sources: OFFICIAL_SOURCES, liveDataConnected: false }));
 
 app.get('/api/auth/me', async (req, res) => {
   try {
