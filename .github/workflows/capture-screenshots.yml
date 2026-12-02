@@ -1,0 +1,50 @@
+name: Capture ReliefLink frontend screenshot
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "docs/screenshots/**"
+      - "README.md"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  capture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install project and browser dependencies
+        run: |
+          npm ci
+          npm install --no-save --package-lock=false playwright
+          npx playwright install --with-deps chromium
+      - name: Start Express frontend (database-backed actions unavailable)
+        env:
+          VERCEL: "1"
+          PORT: "4000"
+        run: |
+          node --input-type=module -e "const m = await import('./server.js'); m.app.listen(4000, '127.0.0.1', () => console.log('ReliefLink frontend started'))" > /tmp/relieflink.log 2>&1 &
+          for attempt in $(seq 1 40); do
+            if curl --fail --silent http://127.0.0.1:4000/ > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/relieflink.log
+          exit 1
+      - name: Capture actual login screen
+        run: node scripts/capture-screenshots.mjs
+      - name: Commit screenshot files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/screenshots
+          if ! git diff --cached --quiet; then
+            git commit -m "docs: add real ReliefLink login screenshot"
+            git push
+          fi
